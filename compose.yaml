@@ -1,0 +1,44 @@
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: 'Y'
+      MSSQL_SA_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
+    ports: ['127.0.0.1:15433:1433']
+    volumes: [sql-data:/var/opt/mssql]
+    healthcheck:
+      test: ['CMD-SHELL', '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" -b -o /dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  rabbit:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: exchange
+      RABBITMQ_DEFAULT_PASS: ${RABBIT_PASSWORD:?Set RABBIT_PASSWORD in .env}
+    ports: ['127.0.0.1:15672:5672', '127.0.0.1:15673:15672']
+    volumes: [rabbit-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  api:
+    build: .
+    environment:
+      ConnectionStrings__Exchange: Server=sql;Database=Exchange;User Id=sa;Password=${SQL_PASSWORD};TrustServerCertificate=True
+    ports: ['127.0.0.1:51880:8080']
+    depends_on:
+      sql:
+        condition: service_healthy
+  redis:
+    image: redis:7-alpine
+    ports: ['127.0.0.1:16379:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  sql-data:
+  rabbit-data:

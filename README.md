@@ -43,6 +43,19 @@ flowchart LR
 
 ## Verification and outstanding work
 
-Initial `dotnet build` succeeded. Seven xUnit cases passed (one template test plus six matching cases), including 1,000 seeded submissions. Docker was not installed/on PATH; infrastructure tests and demo were not executed. SQL endpoint behavior is not integration-tested.
+Initial `dotnet build` succeeded. Seven xUnit cases passed (one template test plus six matching cases), including 1,000 seeded submissions. Docker is available. SQL Server, RabbitMQ, and Redis containers passed health checks; local schema initialization succeeded. Full matching integration tests and demo remain missing.
 
-Missing: matching worker, transactional outbox, durable per-symbol sequencing, execution/order persistence, replay recovery, RabbitMQ delivery/deduplication/DLQ, Redis versioned projection, live updates, cancellation/status/history HTTP endpoints, OpenAPI, Docker Compose, CI infrastructure tests, and deterministic API/restart demo. NSubstitute and infrastructure client packages are present but not yet exercised. No performance claims.
+Missing: matching worker, transactional outbox, durable per-symbol sequencing, execution/order persistence, replay recovery, RabbitMQ delivery/deduplication/DLQ, Redis versioned projection, live updates, cancellation/status/history HTTP endpoints, OpenAPI, CI infrastructure tests, and deterministic API/restart demo. NSubstitute and infrastructure client packages are present but not yet exercised. No performance claims.
+
+## Docker local environment
+
+Copy `.env.example` to `.env` and replace both password placeholders. Keep `.env` private. From PowerShell:
+
+```powershell
+./scripts/init-local.ps1
+docker compose up -d --build api
+./scripts/smoke-acceptance.ps1
+docker compose down
+```
+
+The initialization script safely creates the Exchange database and command table if absent. It does not drop data. SQL is published at 15433, AMQP at 15672, RabbitMQ management at 15673, Redis at 16379, API at 51880, all bound to loopback. Existing services on standard ports are left alone. Container volumes preserve SQL and RabbitMQ state. The API image runs as the .NET app user. This Compose environment still lacks matching and market-data workers.
