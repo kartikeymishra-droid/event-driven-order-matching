@@ -5,7 +5,9 @@ public enum Kind { Limit, Market }
 public enum Status { Open, PartiallyFilled, Filled, Cancelled }
 public sealed record Order(Guid Id, string Symbol, Side Side, Kind Kind, int Quantity, decimal? Price, long Sequence)
 {
+    [System.Text.Json.Serialization.JsonInclude]
     public int Remaining { get; internal set; } = Quantity;
+    [System.Text.Json.Serialization.JsonInclude]
     public Status Status { get; internal set; } = Status.Open;
 }
 public sealed record Fill(Guid Maker, Guid Taker, int Quantity, decimal Price);
@@ -65,3 +67,4 @@ public sealed class Book(string symbol)
         return "Cancelled";
     }
 }
+

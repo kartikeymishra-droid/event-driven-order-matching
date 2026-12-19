@@ -25,7 +25,7 @@ dotnet run --project src/Exchange.Service
 
 POST `/orders` with `Idempotency-Key` header and JSON `{ "symbol":"ALFA", "side":0, "kind":0, "quantity":10, "price":12.50 }`. Side 0=buy, 1=sell; kind 0=limit, 1=market. Market price must be null. GET `/commands/{id}` reports durable acceptance only. `/health` checks process liveness; `/ready` checks SQL connectivity.
 
-Accepted commands currently remain accepted indefinitely: no processing worker is connected. Do not interpret HTTP 202 as a resting or executed order.
+HTTP 202 means durable acceptance. The separate engine container publishes pending SQL commands to RabbitMQ and processes durable wakeups. GET /orders/{id} exposes committed order state; GET /executions exposes executions; POST /orders/{id}/cancel accepts a cancellation with an Idempotency-Key.
 
 ## Intended architecture (not yet implemented)
 
@@ -58,4 +58,12 @@ docker compose up -d --build api
 docker compose down
 ```
 
-The initialization script safely creates the Exchange database and command table if absent. It does not drop data. SQL is published at 15433, AMQP at 15672, RabbitMQ management at 15673, Redis at 16379, API at 51880, all bound to loopback. Existing services on standard ports are left alone. Container volumes preserve SQL and RabbitMQ state. The API image runs as the .NET app user. This Compose environment still lacks matching and market-data workers.
+The initialization script safely creates the Exchange database and command table if absent. It does not drop data. SQL is published at 15433, AMQP at 15672, RabbitMQ management at 15673, Redis at 16379, API at 51880, all bound to loopback. Existing services on standard ports are left alone. Container volumes preserve SQL and RabbitMQ state. The API image runs as the .NET app user. Compose includes a matching worker; the market-data worker remains missing.
+
+## Current matching pipeline increment
+
+The engine uses a database application lock shared with acceptance transactions to establish a committed global sequence (stronger serialization than per-symbol sequencing). Pending command rows act as an outbox; confirmed persistent publication precedes marking Published. SQL remains authoritative. Each delivery replays committed command history into fresh books, then atomically saves order/execution JSON and processing flags before acknowledging. A duplicate delivery recomputes identical results instead of appending executions. Execution identity is the command ID plus fill index. Replay on each attempt prevents memory divergence after uncertain commits.
+
+Verified locally: Docker release build; seven unit tests; SQL acceptance/idempotency smoke; RabbitMQ matching with FIFO, partial fills and cancellation; restart followed by replay preserved execution identifiers and quantities. Run `./scripts/smoke-matching.ps1` on a clean BETA book; this script intentionally leaves no new resting BETA orders after success.
+
+Limitations: full-history replay on every delivery is inefficient; global locking limits throughput. Order/execution persistence uses a JSON document rather than normalized tables. Commands report Accepted through the command endpoint even after processing. Cancel outcome details, poison-command handling, bounded retries/DLQ, publisher batching, dedicated service projects, versioned Redis projections, live updates, OpenAPI, and expanded automated integration coverage remain unfinished. The older intended-architecture and missing-feature lists describe the original scope; this section records the latest implemented increment. No paid hosting was provisioned.
