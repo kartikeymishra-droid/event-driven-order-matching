@@ -13,7 +13,7 @@ public sealed record Order(Guid Id, string Symbol, Side Side, Kind Kind, int Qua
 public sealed record Fill(Guid Maker, Guid Taker, int Quantity, decimal Price);
 public sealed class Book(string symbol)
 {
-    private readonly SortedDictionary<decimal, LinkedList<Order>> bids = new(Comparer<decimal>.Create((a,b) => b.CompareTo(a)));
+    private readonly SortedDictionary<decimal, LinkedList<Order>> bids = new(Comparer<decimal>.Create((a, b) => b.CompareTo(a)));
     private readonly SortedDictionary<decimal, LinkedList<Order>> asks = new();
     private readonly Dictionary<Guid, Order> orders = new();
     private readonly Dictionary<Guid, LinkedListNode<Order>> nodes = new();
@@ -67,4 +67,3 @@ public sealed class Book(string symbol)
         return "Cancelled";
     }
 }
-

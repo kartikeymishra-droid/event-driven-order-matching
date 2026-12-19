@@ -23,4 +23,3 @@ if($fills.Count -ne 2 -or $fills[0].fill.maker -ne $a.orderId -or $fills[1].fill
 Invoke-RestMethod "$BaseUrl/orders/$($b.orderId)/cancel" -Method Post -Headers @{'Idempotency-Key'=[guid]::NewGuid().ToString()} | Out-Null
 Wait-Order $b.orderId 3 | Out-Null
 'PASS: RabbitMQ processing, FIFO executions, partial fill, cancellation'
-

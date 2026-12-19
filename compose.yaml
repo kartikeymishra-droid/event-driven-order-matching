@@ -45,6 +45,32 @@ services:
         condition: service_healthy
       rabbit:
         condition: service_healthy
+  market:
+    build: .
+    environment:
+      Role: market
+      Redis: redis:6379
+      RabbitHost: rabbit
+      RabbitPassword: ${RABBIT_PASSWORD}
+      ConnectionStrings__Exchange: Server=sql;Database=Exchange;User Id=sa;Password=${SQL_PASSWORD};TrustServerCertificate=True
+    ports: ['127.0.0.1:51881:8080']
+    depends_on:
+      sql:
+        condition: service_healthy
+      rabbit:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: Dockerfile.tests
+    environment:
+      RUN_INFRA_TESTS: '1'
+      API_URL: http://api:8080
+      RabbitPassword: ${RABBIT_PASSWORD}
+      ConnectionStrings__Exchange: Server=sql;Database=Exchange;User Id=sa;Password=${SQL_PASSWORD};TrustServerCertificate=True
   redis:
     image: redis:7-alpine
     ports: ['127.0.0.1:16379:6379']
@@ -56,5 +82,3 @@ services:
 volumes:
   sql-data:
   rabbit-data:
-
-

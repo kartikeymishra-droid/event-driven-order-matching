@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Exchange.Domain\Exchange.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Exchange.Service\Exchange.Service.csproj" />
   </ItemGroup>
 
 </Project>

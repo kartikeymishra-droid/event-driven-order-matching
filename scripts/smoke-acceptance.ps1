@@ -11,5 +11,5 @@ try {
     throw 'Expected conflict'
 } catch { if([int]$_.Exception.Response.StatusCode -ne 409){throw} }
 $status=Invoke-RestMethod "$BaseUrl/commands/$($a.commandId)"
-if($status.status -ne 'Accepted'){throw 'Wrong status'}
+if($status.status -notin @('Accepted','Processed')){throw 'Wrong status'}
 'PASS: readiness, SQL acceptance, identical-key replay, conflicting-key 409, command lookup'

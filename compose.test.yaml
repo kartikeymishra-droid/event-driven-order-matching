@@ -1,0 +1,15 @@
+# Isolated test runs publish no host ports and use their own project-scoped volumes.
+services:
+  sql:
+    ports: !reset []
+  rabbit:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  api:
+    ports: !reset []
+  market:
+    ports: !reset []
+  tests:
+    environment:
+      DISPOSABLE_TESTS: '1'

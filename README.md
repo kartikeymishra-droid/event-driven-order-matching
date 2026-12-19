@@ -1,69 +1,90 @@
-# Event-driven order matching — work in progress
+# Event-Driven Order Matching
 
-Portfolio exchange simulator using fictional ALFA and BETA symbols. **This is an incomplete implementation, not an end-to-end microservices system.**
+A portfolio exchange simulator for fictional ALFA and BETA symbols. C#/.NET 10, SQL Server, RabbitMQ, Redis, xUnit, NSubstitute, and Docker Compose. No brokerage or real-money integration.
 
-Implemented: deterministic domain book with sorted price levels, FIFO linked lists, constant-time cancellation lookup, resting-price executions, partial fills, limit GTC and market IOC; SQL-backed asynchronous acceptance endpoint with serializable client-key conflict detection; basic xUnit coverage.
-
-## Build and test
-
-Requires .NET 10 SDK (LTS; https://dotnet.microsoft.com/en-us/platform/support/policy).
-
-```powershell
-dotnet restore
-dotnet build
-dotnet test
-```
-
-## Acceptance API
-
-Create a local SQL Server database and execute `sql/001-init.sql` against it. Set a connection string through the environment, never in tracked files:
-
-```powershell
-$env:ConnectionStrings__Exchange = '<your-local-SQL-connection-string>'
-dotnet run --project src/Exchange.Service
-```
-
-POST `/orders` with `Idempotency-Key` header and JSON `{ "symbol":"ALFA", "side":0, "kind":0, "quantity":10, "price":12.50 }`. Side 0=buy, 1=sell; kind 0=limit, 1=market. Market price must be null. GET `/commands/{id}` reports durable acceptance only. `/health` checks process liveness; `/ready` checks SQL connectivity.
-
-HTTP 202 means durable acceptance. The separate engine container publishes pending SQL commands to RabbitMQ and processes durable wakeups. GET /orders/{id} exposes committed order state; GET /executions exposes executions; POST /orders/{id}/cancel accepts a cancellation with an Idempotency-Key.
-
-## Intended architecture (not yet implemented)
+Three processes share one application image with explicit roles: Order API owns command acceptance and status/history queries; Engine owns matching and durable results; Market Data owns Redis projection and SSE. The domain library has no infrastructure dependencies.
 
 ```mermaid
 flowchart LR
-  API[Order API] --> SQL[(SQL Server commands and outbox)]
-  SQL --> Relay[Outbox relay]
-  Relay --> MQ[RabbitMQ]
-  MQ --> Engine[Matching worker]
+  Client --> API[Order API :51880]
+  API --> SQL[(SQL Server)]
+  SQL --> Engine[Matching engine and outbox relay]
+  Engine --> Rabbit[RabbitMQ commands and market events]
+  Rabbit --> Engine
   Engine --> SQL
-  SQL --> Projection[Market data worker]
-  Projection --> Redis[(Redis snapshots)]
-  Projection --> SSE[Live updates]
+  Rabbit --> Market[Market Data :51881]
+  SQL -. restart rebuild .-> Market
+  Market --> Redis[(Redis)]
+  Market --> SSE[Book snapshots and SSE]
 ```
 
-## Verification and outstanding work
+## Run locally
 
-Initial `dotnet build` succeeded. Seven xUnit cases passed (one template test plus six matching cases), including 1,000 seeded submissions. Docker is available. SQL Server, RabbitMQ, and Redis containers passed health checks; local schema initialization succeeded. Full matching integration tests and demo remain missing.
+Requires Docker Desktop with Linux containers and .NET 10 SDK for host builds. Use a supported .NET 10 patch: https://dotnet.microsoft.com/en-us/platform/support/policy.
 
-Missing: matching worker, transactional outbox, durable per-symbol sequencing, execution/order persistence, replay recovery, RabbitMQ delivery/deduplication/DLQ, Redis versioned projection, live updates, cancellation/status/history HTTP endpoints, OpenAPI, CI infrastructure tests, and deterministic API/restart demo. NSubstitute and infrastructure client packages are present but not yet exercised. No performance claims.
-
-## Docker local environment
-
-Copy `.env.example` to `.env` and replace both password placeholders. Keep `.env` private. From PowerShell:
+PowerShell:
 
 ```powershell
+Copy-Item .env.example .env
+# Edit .env: replace both password placeholders. Keep it private.
 ./scripts/init-local.ps1
-docker compose up -d --build api
+docker compose up -d --build api engine market
 ./scripts/smoke-acceptance.ps1
-docker compose down
+./scripts/demo.ps1
 ```
 
-The initialization script safely creates the Exchange database and command table if absent. It does not drop data. SQL is published at 15433, AMQP at 15672, RabbitMQ management at 15673, Redis at 16379, API at 51880, all bound to loopback. Existing services on standard ports are left alone. Container volumes preserve SQL and RabbitMQ state. The API image runs as the .NET app user. Compose includes a matching worker; the market-data worker remains missing.
+Initialization creates the database/tables only if absent and adds missing columns; it never drops data. Re-running it is safe. The demo requires an empty BETA book and leaves it empty on success. Existing synthetic ALFA liquidity is independent.
 
-## Current matching pipeline increment
+Local ports (loopback only): API 51880; Market Data 51881; SQL 15433; AMQP 15672; RabbitMQ management 15673; Redis 16379. Credentials are loaded from ignored `.env`. Never publish that file. SQL/RabbitMQ volumes persist across `docker compose down`.
 
-The engine uses a database application lock shared with acceptance transactions to establish a committed global sequence (stronger serialization than per-symbol sequencing). Pending command rows act as an outbox; confirmed persistent publication precedes marking Published. SQL remains authoritative. Each delivery replays committed command history into fresh books, then atomically saves order/execution JSON and processing flags before acknowledging. A duplicate delivery recomputes identical results instead of appending executions. Execution identity is the command ID plus fill index. Replay on each attempt prevents memory divergence after uncertain commits.
+```powershell
+docker compose stop     # conserve local resources; preserve data
+# docker compose down  # remove project containers/network; preserve named volumes
+```
 
-Verified locally: Docker release build; seven unit tests; SQL acceptance/idempotency smoke; RabbitMQ matching with FIFO, partial fills and cancellation; restart followed by replay preserved execution identifiers and quantities. Run `./scripts/smoke-matching.ps1` on a clean BETA book; this script intentionally leaves no new resting BETA orders after success.
+No cloud provisioning is needed. GitHub infrastructure CI is manually triggered; local verification is the default.
 
-Limitations: full-history replay on every delivery is inefficient; global locking limits throughput. Order/execution persistence uses a JSON document rather than normalized tables. Commands report Accepted through the command endpoint even after processing. Cancel outcome details, poison-command handling, bounded retries/DLQ, publisher batching, dedicated service projects, versioned Redis projections, live updates, OpenAPI, and expanded automated integration coverage remain unfinished. The older intended-architecture and missing-feature lists describe the original scope; this section records the latest implemented increment. No paid hosting was provisioned.
+## API
+
+OpenAPI: http://localhost:51880/openapi/v1.json and http://localhost:51881/openapi/v1.json.
+
+| Method/path | Service | Meaning |
+|---|---|---|
+| POST /orders | API | Accept limit or market command; requires Idempotency-Key |
+| POST /orders/{id}/cancel | API | Accept cancellation; requires Idempotency-Key |
+| GET /commands/{id} | API | Accepted/Processed and outcome |
+| GET /orders/{id} | API | Committed order state; pending IDs may return 404 |
+| GET /executions | API | Committed executions; identity = commandId plus index |
+| GET /books/{ALFA or BETA} | Market | Versioned aggregated bids/asks |
+| GET /events | Market | SSE full market snapshots including trades |
+| GET /health, /ready | All | Liveness and SQL schema/halt readiness; Market also checks Redis |
+
+Order JSON: `{"symbol":"ALFA","side":0,"kind":0,"quantity":10,"price":12.50}`. Side 0=buy/1=sell; kind 0=limit/1=market. Market price must be null. Status 0=Open, 1=PartiallyFilled, 2=Filled, 3=Cancelled. Prices support two decimal places. Quantities are positive integers.
+
+```powershell
+$headers = @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+Invoke-RestMethod http://localhost:51880/orders -Method Post -Headers $headers -ContentType application/json -Body '{"symbol":"ALFA","side":1,"kind":0,"quantity":5,"price":20}'
+curl.exe -N http://localhost:51881/events
+```
+
+HTTP 202 means command and its pending publication are committed in SQL. It does not mean active, filled, or cancelled. Poll /commands until Processed, then query order/executions. A limit remainder becomes active only in the committed engine state. A repeated key with the same normalized payload returns the original ID; conflicting reuse returns 409. Cancellation outcomes: Cancelled, Filled, or Unknown. Repeated cancellation is safe.
+
+## Verification
+
+```powershell
+dotnet restore
+dotnet build --no-restore
+dotnet test --no-restore --filter 'Category!=Infrastructure'
+./scripts/test-infrastructure.ps1
+./scripts/demo.ps1
+```
+
+Infrastructure tests use actual SQL, RabbitMQ, Redis and HTTP in the Compose network. Without RUN_INFRA_TESTS=1 they explicitly skip; host unit tests are not called end-to-end tests. The isolated runner creates a random Compose project with no published ports and removes only its own test volumes afterward. `./scripts/smoke-outbox-recovery.ps1` checks acceptance during an actual RabbitMQ outage and eventual processing after restart. The demo verifies FIFO, partial fills, cancellation, market IOC remainder, duplicate acceptance, engine restart replay, and Redis projection restart.
+
+Executed checks are recorded in [verification evidence](docs/verification.md). See [matching rules](docs/matching-rules.md), [reliability](docs/reliability.md), [design decisions](docs/design-decisions.md), [interview guide](docs/interview-guide.md), and [resume evidence](docs/resume-claims.md).
+
+## Limits and troubleshooting
+
+This is a small simulator: one global SQL lock serializes all symbols and replicas. Full-history replay per wakeup favors simplicity over throughput. Durable order state is a JSON document in SQL; executions also have a normalized table with a unique (CommandId, FillIndex) key. SSE sends full-state updates and is not a resumable event log. There is no authentication, order ownership, risk engine, market session calendar, or real exchange connectivity. No performance claims have been measured.
+
+If a port is occupied, change only the host side in compose.yaml and script URLs. If /ready returns 503, initialize schema and inspect `docker compose logs engine market`. Five consecutive matching failures halt all symbols and park a message in commands.dead: inspect the durable command log, repair the cause, then explicitly clear PipelineFailure after review. Never skip a failed command silently. Redis can be rebuilt by restarting market; do not clear durable SQL/RabbitMQ volumes unless deliberately resetting a disposable environment.
