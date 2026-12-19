@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Exchange.Domain/Exchange.Domain.csproj" />
+    <Project Path="src/Exchange.Service/Exchange.Service.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Exchange.Tests/Exchange.Tests.csproj" />
+  </Folder>
+</Solution>

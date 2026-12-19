@@ -1,0 +1,48 @@
+# Event-driven order matching — work in progress
+
+Portfolio exchange simulator using fictional ALFA and BETA symbols. **This is an incomplete implementation, not an end-to-end microservices system.**
+
+Implemented: deterministic domain book with sorted price levels, FIFO linked lists, constant-time cancellation lookup, resting-price executions, partial fills, limit GTC and market IOC; SQL-backed asynchronous acceptance endpoint with serializable client-key conflict detection; basic xUnit coverage.
+
+## Build and test
+
+Requires .NET 10 SDK (LTS; https://dotnet.microsoft.com/en-us/platform/support/policy).
+
+```powershell
+dotnet restore
+dotnet build
+dotnet test
+```
+
+## Acceptance API
+
+Create a local SQL Server database and execute `sql/001-init.sql` against it. Set a connection string through the environment, never in tracked files:
+
+```powershell
+$env:ConnectionStrings__Exchange = '<your-local-SQL-connection-string>'
+dotnet run --project src/Exchange.Service
+```
+
+POST `/orders` with `Idempotency-Key` header and JSON `{ "symbol":"ALFA", "side":0, "kind":0, "quantity":10, "price":12.50 }`. Side 0=buy, 1=sell; kind 0=limit, 1=market. Market price must be null. GET `/commands/{id}` reports durable acceptance only. `/health` checks process liveness; `/ready` checks SQL connectivity.
+
+Accepted commands currently remain accepted indefinitely: no processing worker is connected. Do not interpret HTTP 202 as a resting or executed order.
+
+## Intended architecture (not yet implemented)
+
+```mermaid
+flowchart LR
+  API[Order API] --> SQL[(SQL Server commands and outbox)]
+  SQL --> Relay[Outbox relay]
+  Relay --> MQ[RabbitMQ]
+  MQ --> Engine[Matching worker]
+  Engine --> SQL
+  SQL --> Projection[Market data worker]
+  Projection --> Redis[(Redis snapshots)]
+  Projection --> SSE[Live updates]
+```
+
+## Verification and outstanding work
+
+Initial `dotnet build` succeeded. Seven xUnit cases passed (one template test plus six matching cases), including 1,000 seeded submissions. Docker was not installed/on PATH; infrastructure tests and demo were not executed. SQL endpoint behavior is not integration-tested.
+
+Missing: matching worker, transactional outbox, durable per-symbol sequencing, execution/order persistence, replay recovery, RabbitMQ delivery/deduplication/DLQ, Redis versioned projection, live updates, cancellation/status/history HTTP endpoints, OpenAPI, Docker Compose, CI infrastructure tests, and deterministic API/restart demo. NSubstitute and infrastructure client packages are present but not yet exercised. No performance claims.
