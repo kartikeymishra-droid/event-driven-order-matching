@@ -2,6 +2,17 @@
 
 A portfolio exchange simulator for fictional ALFA and BETA symbols. C#/.NET 10, SQL Server, RabbitMQ, Redis, xUnit, NSubstitute, and Docker Compose. No brokerage or real-money integration.
 
+## Project at a glance
+
+| Engineering focus | Implementation |
+|---|---|
+| Matching correctness | Best-price selection, FIFO queues, resting-price executions, partial fills, market IOC |
+| Reliable processing | SQL command outbox, RabbitMQ confirms, idempotency, replay recovery, bounded retries |
+| Market data | Versioned Redis snapshots and live SSE; rebuildable from SQL |
+| Evidence | 16 tests passed locally, including real disposable SQL/RabbitMQ/Redis integration and poison-command handling |
+
+**Start here:** [Run the demo](#run-locally) · [Verification evidence](docs/verification.md) · [Reliability model](docs/reliability.md) · [Interview guide](docs/interview-guide.md)
+
 Three processes share one application image with explicit roles: Order API owns command acceptance and status/history queries; Engine owns matching and durable results; Market Data owns Redis projection and SSE. The domain library has no infrastructure dependencies.
 
 ```mermaid
