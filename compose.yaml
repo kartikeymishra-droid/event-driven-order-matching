@@ -29,7 +29,7 @@ services:
       RabbitPassword: ${RABBIT_PASSWORD}
       RabbitHost: rabbit
       ConnectionStrings__Exchange: Server=sql;Database=Exchange;User Id=sa;Password=${SQL_PASSWORD};TrustServerCertificate=True
-    ports: ['127.0.0.1:51880:8080']
+    ports: ['127.0.0.1:5280:8080']
     depends_on:
       sql:
         condition: service_healthy
@@ -53,7 +53,7 @@ services:
       RabbitHost: rabbit
       RabbitPassword: ${RABBIT_PASSWORD}
       ConnectionStrings__Exchange: Server=sql;Database=Exchange;User Id=sa;Password=${SQL_PASSWORD};TrustServerCertificate=True
-    ports: ['127.0.0.1:51881:8080']
+    ports: ['127.0.0.1:5281:8080']
     depends_on:
       sql:
         condition: service_healthy

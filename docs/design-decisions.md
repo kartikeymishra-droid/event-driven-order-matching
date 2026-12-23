@@ -1,11 +1,15 @@
 # Design decisions
 
-.NET 10 is the installed supported LTS. One deployable image exposes three role-specific processes to keep packaging small; only API maps acceptance/status/history routes, only Market maps book/SSE routes, and Engine owns matching/outbox relay. The shared domain is infrastructure-free.
+| Decision | Why | Cost |
+|---|---|---|
+| SQL Server is the only authority. RabbitMQ carries wakeups, Redis is a projection | Losing or repeating a message, or losing Redis, cannot change a result | Every command waits for a SQL commit |
+| Outbox columns instead of publishing during the request | Orders are accepted while RabbitMQ is down | A short relay delay |
+| One lock for sequencing and matching | Sequences become visible in order, and only one engine can write | All symbols are serialized |
+| Replay the whole log for each batch | After an uncertain commit there is no wrong state in memory to repair | Work grows with history |
+| Halt on a poison command | No later order can jump the queue | Everything waits for an operator |
+| One image with three roles | One build and one version to deploy | Roles share dependencies |
+| Full state in every market event | Any single event repairs the projection | Events grow with history |
 
-SortedDictionary price levels and linked FIFO queues make price priority explicit and cancellation efficient. SQL is authoritative; RabbitMQ carries durable wakeups and market events; Redis is a rebuildable projection.
+One replay handles every accepted command. The remaining wakeups of a burst find nothing unprocessed and are acknowledged without a replay.
 
-A global SQL application lock is stronger than per-symbol serialization. It avoids sequence commit inversion and fences replicas without a distributed lease service. Full replay per wakeup handles uncertain commits simply. These are conscious portfolio-scale tradeoffs, not high-throughput exchange design. Normalize results, add per-symbol partitioning and checkpoints only with tests preserving existing semantics.
-
-SSE sends full book/trade state; it is easy to inspect with curl and reconnect. It has no resumable event history. The market projection uses fixed-width version strings to avoid floating-point loss in Lua bigint comparisons.
-
-Infrastructure CI is manually triggered, with local Docker tests as the normal verification path. Secrets are generated locally or in ephemeral CI environment files and never committed. No paid cloud services are required.
+**To scale it:** one lock and one engine per symbol, checkpoints so that replay starts from a snapshot, orders in rows instead of one JSON document, and book deltas instead of full state. Each step must keep a single writer per book.

@@ -1,4 +1,4 @@
-param([string]$BaseUrl='http://127.0.0.1:51880')
+param([string]$BaseUrl='http://127.0.0.1:5280')
 $ErrorActionPreference='Stop'
 function Send($side,$qty,$price) {
     $body=@{symbol='BETA';side=$side;kind=0;quantity=$qty;price=$price}|ConvertTo-Json

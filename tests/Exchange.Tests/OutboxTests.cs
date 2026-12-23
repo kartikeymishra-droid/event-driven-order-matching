@@ -1,18 +1,30 @@
+using Exchange.Service;
 using NSubstitute;
+
 namespace Exchange.Tests;
 
 public class OutboxTests
 {
-    [Fact]
-    public async Task FailedPublicationNeverMarksDeliveredAndCanRetry()
+    private readonly IConfirmedPublisher publisher = Substitute.For<IConfirmedPublisher>();
+    private int marked;
+
+    private Task Deliver() => OutboxDelivery.PublishThenMark(publisher, "commands", "id", new byte[] { 1 }, () =>
     {
-        var publisher = Substitute.For<IConfirmedPublisher>(); var marked = 0;
-        publisher.Publish(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(new IOException("Broker unavailable")));
-        await Assert.ThrowsAsync<IOException>(() => OutboxDelivery.PublishThenMark(publisher, "commands", "id", new byte[] { 1 }, () => { marked++; return Task.CompletedTask; }, default));
+        marked++;
+        return Task.CompletedTask;
+    }, CancellationToken.None);
+
+    [Fact]
+    public async Task FailedPublicationIsNotMarkedAndCanBeRetried()
+    {
+        publisher.Publish("", "", default, default).ReturnsForAnyArgs(
+            Task.FromException(new IOException("Broker unavailable")), Task.CompletedTask);
+
+        await Assert.ThrowsAsync<IOException>(Deliver);
         Assert.Equal(0, marked);
-        publisher.Publish(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        await OutboxDelivery.PublishThenMark(publisher, "commands", "id", new byte[] { 1 }, () => { marked++; return Task.CompletedTask; }, default);
+
+        await Deliver();
         Assert.Equal(1, marked);
-        await publisher.Received(2).Publish("commands", "id", Arg.Any<ReadOnlyMemory<byte>>(), default);
+        await publisher.Received(2).Publish("commands", "id", Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
     }
 }

@@ -1,69 +1,96 @@
 namespace Exchange.Domain;
 
-public enum Side { Buy, Sell }
-public enum Kind { Limit, Market }
-public enum Status { Open, PartiallyFilled, Filled, Cancelled }
-public sealed record Order(Guid Id, string Symbol, Side Side, Kind Kind, int Quantity, decimal? Price, long Sequence)
-{
-    [System.Text.Json.Serialization.JsonInclude]
-    public int Remaining { get; internal set; } = Quantity;
-    [System.Text.Json.Serialization.JsonInclude]
-    public Status Status { get; internal set; } = Status.Open;
-}
-public sealed record Fill(Guid Maker, Guid Taker, int Quantity, decimal Price);
+/// <summary>
+/// Order book for one symbol with price-time priority: best price first, then oldest first.
+/// Not thread-safe; the engine is the single writer.
+/// </summary>
 public sealed class Book(string symbol)
 {
-    private readonly SortedDictionary<decimal, LinkedList<Order>> bids = new(Comparer<decimal>.Create((a, b) => b.CompareTo(a)));
-    private readonly SortedDictionary<decimal, LinkedList<Order>> asks = new();
-    private readonly Dictionary<Guid, Order> orders = new();
-    private readonly Dictionary<Guid, LinkedListNode<Order>> nodes = new();
-    private long sequence;
+    public static readonly IReadOnlyList<string> Symbols = ["ALFA", "BETA"];
+
+    // Best price first on both sides. Each level is a FIFO queue.
+    private readonly SortedDictionary<decimal, LinkedList<Order>> bids =
+        new(Comparer<decimal>.Create((a, b) => b.CompareTo(a)));
+    private readonly SortedDictionary<decimal, LinkedList<Order>> asks = [];
+    private readonly Dictionary<Guid, Order> orders = [];
+    // Direct access to a resting order's place in its queue makes cancelling O(1) within the level.
+    private readonly Dictionary<Guid, LinkedListNode<Order>> resting = [];
+    private long lastSequence;
+
+    /// <summary>Every order ever submitted, including filled and cancelled ones.</summary>
     public IReadOnlyCollection<Order> Orders => orders.Values;
-    public static void Validate(Order o)
+
+    public static void Validate(Order order)
     {
-        if (o.Symbol is not ("ALFA" or "BETA") || o.Quantity <= 0 || !Enum.IsDefined(o.Side) || !Enum.IsDefined(o.Kind)
-            || (o.Kind == Kind.Limit && (o.Price is null or <= 0 || decimal.Round(o.Price.Value, 2) != o.Price))
-            || (o.Kind == Kind.Market && o.Price != null)) throw new ArgumentException("Invalid order");
+        var validPrice = order.Kind switch
+        {
+            Kind.Limit => order.Price > 0 && decimal.Round(order.Price.Value, 2) == order.Price,
+            Kind.Market => order.Price is null,
+            _ => false
+        };
+        if (!validPrice || order.Quantity <= 0 || !Enum.IsDefined(order.Side) || !Symbols.Contains(order.Symbol))
+            throw new ArgumentException("Invalid order");
     }
-    public IReadOnlyList<Fill> Submit(Order o)
+
+    /// <summary>Matches the order, then rests a limit remainder or cancels a market remainder.</summary>
+    public IReadOnlyList<Fill> Submit(Order order)
     {
-        Validate(o);
-        if (o.Symbol != symbol || o.Sequence <= sequence || orders.ContainsKey(o.Id)) throw new InvalidOperationException("Duplicate or out-of-order submission");
-        sequence = o.Sequence;
-        orders.Add(o.Id, o);
+        Validate(order);
+        if (order.Symbol != symbol || order.Sequence <= lastSequence || orders.ContainsKey(order.Id))
+            throw new InvalidOperationException("Duplicate or out-of-order submission");
+        lastSequence = order.Sequence;
+        orders.Add(order.Id, order);
+
+        var fills = Match(order);
+        if (order.Remaining == 0) order.Status = Status.Filled;
+        else if (order.Kind == Kind.Market) order.Status = Status.Cancelled;
+        else Rest(order);
+        return fills;
+    }
+
+    /// <summary>Returns "Cancelled", "Filled" if it already completed, or "Unknown". Safe to repeat.</summary>
+    public string Cancel(Guid id)
+    {
+        if (!orders.TryGetValue(id, out var order)) return "Unknown";
+        if (!resting.Remove(id, out var node)) return order.Status.ToString();
+        var side = order.Side == Side.Buy ? bids : asks;
+        var queue = node.List!;
+        queue.Remove(node);
+        if (queue.Count == 0) side.Remove(order.Price!.Value);
+        order.Status = Status.Cancelled;
+        return "Cancelled";
+    }
+
+    private List<Fill> Match(Order taker)
+    {
         var fills = new List<Fill>();
-        var opposite = o.Side == Side.Buy ? asks : bids;
-        while (o.Remaining > 0 && opposite.Count > 0)
+        var opposite = taker.Side == Side.Buy ? asks : bids;
+        while (taker.Remaining > 0 && opposite.Count > 0)
         {
-            var level = opposite.First();
-            if (o.Kind == Kind.Limit && (o.Side == Side.Buy ? level.Key > o.Price : level.Key < o.Price)) break;
-            var maker = level.Value.First!.Value;
-            int quantity = Math.Min(o.Remaining, maker.Remaining);
-            fills.Add(new(maker.Id, o.Id, quantity, level.Key));
+            var (price, queue) = opposite.First();
+            if (!Accepts(taker, price)) break;
+            var maker = queue.First!.Value;
+            var quantity = Math.Min(taker.Remaining, maker.Remaining);
+            fills.Add(new(maker.Id, taker.Id, quantity, price));
+            taker.Remaining -= quantity;
             maker.Remaining -= quantity;
-            o.Remaining -= quantity;
             maker.Status = maker.Remaining == 0 ? Status.Filled : Status.PartiallyFilled;
-            if (maker.Remaining == 0) { level.Value.RemoveFirst(); nodes.Remove(maker.Id); }
-            if (level.Value.Count == 0) opposite.Remove(level.Key);
-        }
-        o.Status = o.Remaining == 0 ? Status.Filled : o.Kind == Kind.Market ? Status.Cancelled : o.Remaining < o.Quantity ? Status.PartiallyFilled : Status.Open;
-        if (o.Remaining > 0 && o.Kind == Kind.Limit)
-        {
-            var own = o.Side == Side.Buy ? bids : asks;
-            if (!own.TryGetValue(o.Price!.Value, out var queue)) own.Add(o.Price.Value, queue = new());
-            nodes.Add(o.Id, queue.AddLast(o));
+            if (maker.Remaining > 0) continue;
+            queue.RemoveFirst();
+            resting.Remove(maker.Id);
+            if (queue.Count == 0) opposite.Remove(price);
         }
         return fills;
     }
-    public string Cancel(Guid id)
+
+    private static bool Accepts(Order taker, decimal price) =>
+        taker.Kind == Kind.Market || (taker.Side == Side.Buy ? price <= taker.Price : price >= taker.Price);
+
+    private void Rest(Order order)
     {
-        if (!orders.TryGetValue(id, out var o)) return "Unknown";
-        if (!nodes.Remove(id, out var node)) return o.Status.ToString();
-        var own = o.Side == Side.Buy ? bids : asks;
-        var queue = node.List!;
-        queue.Remove(node);
-        if (queue.Count == 0) own.Remove(o.Price!.Value);
-        o.Status = Status.Cancelled;
-        return "Cancelled";
+        order.Status = order.Remaining < order.Quantity ? Status.PartiallyFilled : Status.Open;
+        var side = order.Side == Side.Buy ? bids : asks;
+        if (!side.TryGetValue(order.Price!.Value, out var queue)) side.Add(order.Price.Value, queue = []);
+        resting.Add(order.Id, queue.AddLast(order));
     }
 }

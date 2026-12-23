@@ -1,4 +1,4 @@
-param([string]$BaseUrl = 'http://127.0.0.1:51880')
+param([string]$BaseUrl = 'http://127.0.0.1:5280')
 $ErrorActionPreference='Stop'
 Invoke-RestMethod "$BaseUrl/ready" | Out-Null
 $headers=@{'Idempotency-Key'=[guid]::NewGuid().ToString()}

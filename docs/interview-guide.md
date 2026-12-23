@@ -1,9 +1,0 @@
-# Interview guide
-
-Follow Program.cs acceptance: validate/normalize, take the sequencing lock, compare client key and payload, insert the pending command, commit, return 202. Follow Pipeline: publish outbox rows with confirms, receive a wakeup, replay SQL commands, match, atomically store outcomes/results/market outbox, then acknowledge. Follow MarketProjection: rebuild from SQL, consume committed events, compare-and-set Redis version. Program's market routes aggregate snapshots and stream full-state SSE.
-
-Book.Submit chooses the best opposite SortedDictionary level and consumes its LinkedList from the front. Matching is best price, FIFO, resting price; a market remainder cancels. Linked-list node lookup makes cancellation O(1) plus O(log P) when removing an empty price level. Each fill visits one maker; price-level operations are O(log P). The simulator's global replay and JSON result cost dominate at scale; no throughput measurement is claimed.
-
-Discuss acceptance versus activity, partial fill versus cancellation, durable sequence versus client clock, delivery versus processing deduplication, confirm-versus-commit crash windows, and why memory must be discarded after uncertain SQL commit. Redis does not own orders. A poison command halts global progress; this preserves ordering at an availability cost.
-
-Tests use reproducible random seed 1729 for quantity conservation, direct domain examples for semantics, NSubstitute for broker failure before marking the outbox, and actual local infrastructure for delivery/projection behavior. Be candid about missing exhaustive crash injection, no account authentication, JSON persistence, coarse locking, full replay cost, and no benchmark. Explain how per-symbol partitioning and replay checkpoints could evolve the design while preserving a single writer per book.

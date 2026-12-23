@@ -1,4 +1,4 @@
-param([string]$BaseUrl='http://127.0.0.1:51880',[string]$MarketUrl='http://127.0.0.1:51881')
+param([string]$BaseUrl='http://127.0.0.1:5280',[string]$MarketUrl='http://127.0.0.1:5281')
 $ErrorActionPreference='Stop'
 function Wait-Command($id) {
     for($i=0;$i -lt 200;$i++) { $c=Invoke-RestMethod "$BaseUrl/commands/$id"; if($c.status -eq 'Processed'){return $c}; Start-Sleep -Milliseconds 100 }
@@ -10,6 +10,11 @@ function Place($side,$quantity,$price,$kind=0) {
     $response=Invoke-RestMethod "$BaseUrl/orders" -Method Post -Headers @{'Idempotency-Key'=$key} -ContentType application/json -Body $body
     Wait-Command $response.commandId | Out-Null
     return @{response=$response;key=$key;body=$body}
+}
+# Freshly started services need a moment.
+for($i=0;$i -lt 60;$i++) {
+    try { Invoke-RestMethod "$BaseUrl/ready" | Out-Null; Invoke-RestMethod "$MarketUrl/books/BETA" | Out-Null; break }
+    catch { if($i -eq 59){throw}; Start-Sleep -Seconds 1 }
 }
 # BETA must be empty so results are independent of old synthetic liquidity.
 $book=Invoke-RestMethod "$MarketUrl/books/BETA"
